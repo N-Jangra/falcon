@@ -30,16 +30,16 @@ None
 **Goal:** Configuration and logging foundation
 
 ### Tasks:
-- [ ] Implement configuration management (`internal/config/`)
+- [x] Implement configuration management (`internal/config/`)
   - YAML parsing
   - Command-line flags
   - Config validation
-- [ ] Create logging module (`internal/logger/`)
+- [x] Create logging module (`internal/logger/`)
   - Structured logging with logrus
   - Log levels configuration
   - File and console output
-- [ ] Write unit tests for config and logger
-- [ ] Create example configuration files
+- [x] Write unit tests for config and logger
+- [x] Create example configuration files
 
 ### Deliverables:
 - Working configuration system
@@ -56,17 +56,17 @@ Sprint 0
 **Goal:** Define communication protocol and security
 
 ### Tasks:
-- [ ] Design and implement custom protocol (`pkg/protocol/`)
+- [x] Design and implement custom protocol (`pkg/protocol/`)
   - Message types definition
   - Serialization/deserialization
   - Message framing (length prefix)
-- [ ] Implement authentication module (`internal/auth/`)
+- [x] Implement authentication module (`internal/auth/`)
   - Bcrypt password hashing
   - Authentication handshake
   - Session token generation (optional)
-- [ ] Write protocol encoder/decoder tests
-- [ ] Write authentication tests
-- [ ] Document protocol specification
+- [x] Write protocol encoder/decoder tests
+- [x] Write authentication tests
+- [x] Document protocol specification
 
 ### Deliverables:
 - Protocol package with message handling
@@ -83,19 +83,19 @@ Sprint 1
 **Goal:** Minimal viable tunnel server
 
 ### Tasks:
-- [ ] Implement basic TCP server (`internal/tunnel/server.go`)
+- [x] Implement basic TCP server (`internal/tunnel/server.go`)
   - Accept connections
   - Authentication handshake
   - Connection registry
-- [ ] Implement FTP connection logic
+- [x] Implement FTP connection logic
   - Connect to local FTP server
   - Basic error handling
-- [ ] Create simple data proxying
+- [x] Create simple data proxying
   - Bidirectional copy
   - Connection cleanup
-- [ ] Build server executable (`cmd/server/main.go`)
-- [ ] Write integration tests
-- [ ] Add graceful shutdown
+- [x] Build server executable (`cmd/server/main.go`)
+- [x] Write integration tests
+- [x] Add graceful shutdown
 
 ### Deliverables:
 - Working tunnel server (no TLS yet)
@@ -112,19 +112,19 @@ Sprint 2
 **Goal:** Minimal viable tunnel client
 
 ### Tasks:
-- [ ] Implement TCP client (`internal/tunnel/client.go`)
+- [x] Implement TCP client (`internal/tunnel/client.go`)
   - Connect to tunnel server
   - Perform authentication
   - Handle authentication failures
-- [ ] Implement local FTP listener
+- [x] Implement local FTP listener
   - Accept local connections
   - Forward to tunnel
-- [ ] Create bidirectional proxy
+- [x] Create bidirectional proxy
   - Data forwarding
   - Connection management
-- [ ] Build client executable (`cmd/client/main.go`)
-- [ ] Write integration tests
-- [ ] Test end-to-end flow
+- [x] Build client executable (`cmd/client/main.go`)
+- [x] Write integration tests
+- [x] Test end-to-end flow
 
 ### Deliverables:
 - Working tunnel client (no TLS yet)
@@ -141,19 +141,19 @@ Sprint 3
 **Goal:** Secure the tunnel with encryption
 
 ### Tasks:
-- [ ] Implement TLS configuration (`internal/config/tls.go`)
+- [x] Implement TLS configuration (`internal/config/tls.go`)
   - Certificate loading
   - Self-signed cert generation
   - TLS config builder
-- [ ] Add TLS to server
+- [x] Add TLS to server
   - TLS listener
   - Certificate management
-- [ ] Add TLS to client
+- [x] Add TLS to client
   - TLS dialer
   - Certificate verification
   - Optional cert pinning
-- [ ] Update tests for TLS
-- [ ] Create certificate generation tool
+- [x] Update tests for TLS
+- [x] Create certificate generation tool
 
 ### Deliverables:
 - TLS-encrypted tunnel
@@ -170,20 +170,20 @@ Sprint 4
 **Goal:** Robust connection handling
 
 ### Tasks:
-- [ ] Implement connection pooling
+- [x] Implement connection pooling
   - Pool management
   - Connection reuse
   - Resource limits
-- [ ] Add connection timeout handling
+- [x] Add connection timeout handling
   - Read/write timeouts
   - Idle connection detection
-- [ ] Implement auto-reconnection logic (client)
+- [x] Implement auto-reconnection logic (client)
   - Exponential backoff
   - Max retry configuration
   - Connection state management
-- [ ] Add keep-alive/heartbeat mechanism
-- [ ] Implement max connections limit
-- [ ] Write reliability tests
+- [x] Add keep-alive/heartbeat mechanism
+- [x] Implement max connections limit
+- [x] Write reliability tests
 
 ### Deliverables:
 - Stable connection management
