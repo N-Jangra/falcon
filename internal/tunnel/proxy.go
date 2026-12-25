@@ -6,6 +6,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/njangra/falcon-tunnel/internal/guard"
 )
 
 // relay copies data both ways between two connections and closes both when
@@ -46,6 +48,50 @@ func relay(a, b net.Conn, idle time.Duration) error {
 	_ = a.Close()
 	_ = b.Close()
 	return first
+}
+
+// counted reports the bytes read from a connection.
+type counted struct {
+	net.Conn
+	add func(int)
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.add(n)
+	return n, err
+}
+
+func (c *counted) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
+
+// limited holds reads to the bandwidth limits.
+type limited struct {
+	net.Conn
+	buckets []*guard.Bucket
+	stop    <-chan struct{}
+}
+
+func (l *limited) Read(p []byte) (int, error) {
+	for _, b := range l.buckets {
+		p = p[:b.Chunk(len(p))]
+	}
+	n, err := l.Conn.Read(p)
+	for _, b := range l.buckets {
+		b.Take(n, l.stop)
+	}
+	return n, err
+}
+
+func (l *limited) CloseWrite() error {
+	if half, ok := l.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return errors.ErrUnsupported
 }
 
 type activeReader struct {

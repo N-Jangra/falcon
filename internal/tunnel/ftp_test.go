@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -77,7 +78,10 @@ func fakeFTP(ln net.Listener, stored chan<- string) {
 	}
 }
 
-func TestFTPTransfers(t *testing.T) {
+func TestFTPTransfers(t *testing.T)    { testFTPTransfers(t, false) }
+func TestFTPTransfersTLS(t *testing.T) { testFTPTransfers(t, true) }
+
+func testFTPTransfers(t *testing.T, useTLS bool) {
 	listen := func() net.Listener {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -101,10 +105,16 @@ func TestFTPTransfers(t *testing.T) {
 		Client: config.ClientConfig{TunnelAddr: serverLn.Addr().String(), LocalFTPPort: pickFreePort(t), Timeout: 2 * time.Second, IdleTimeout: 5 * time.Second, Password: "secret"},
 		Auth:   config.AuthConfig{Enabled: true, PasswordHash: hash},
 	}
+	var clientTLS *tls.Config
+	if useTLS {
+		var serverTLS *tls.Config
+		serverTLS, clientTLS = testTLS(t)
+		serverLn = tls.NewListener(serverLn, serverTLS)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go NewServer(cfg, nil, log).Serve(ctx, serverLn)
-	go NewClient(cfg, log, nil).Start(ctx)
+	go NewClient(cfg, log, clientTLS).Start(ctx)
 
 	var conn net.Conn
 	for i := 0; i < 50; i++ {
@@ -170,11 +180,11 @@ func TestFTPTransfers(t *testing.T) {
 
 func TestUnannouncedPortIsRefused(t *testing.T) {
 	s := NewServer(config.Config{}, nil, nil)
-	if s.claim(22) {
+	if s.claim("a", 22) {
 		t.Fatal("a port nobody announced was accepted")
 	}
-	s.allow(5000)
-	if !s.claim(5000) || s.claim(5000) {
+	s.allow("a", 5000)
+	if s.claim("b", 5000) || !s.claim("a", 5000) || s.claim("a", 5000) {
 		t.Fatal("an announced port is good exactly once")
 	}
 }

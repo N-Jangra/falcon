@@ -74,14 +74,15 @@ func TestServerProxiesData(t *testing.T) {
 		t.Fatalf("send open: %v", err)
 	}
 	_ = clientConn.SetDeadline(time.Now().Add(2 * time.Second))
+	framed := newClientFrames(clientConn, 0)
 
 	payload := []byte("ping over tunnel\r\n")
-	if _, err := clientConn.Write(payload); err != nil {
+	if _, err := framed.Write(payload); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
 
 	buf := make([]byte, len(payload))
-	if _, err := clientConn.Read(buf); err != nil {
+	if _, err := framed.Read(buf); err != nil {
 		t.Fatalf("read response: %v", err)
 	}
 	if string(buf) != string(payload) {

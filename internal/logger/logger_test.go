@@ -49,3 +49,13 @@ func TestSetupValidatesLevelAndFormat(t *testing.T) {
 		t.Fatalf("expected error on invalid format")
 	}
 }
+
+func TestSetupRefusesBadSettings(t *testing.T) {
+	for _, cfg := range []config.LogConfig{
+		{Level: "loud"}, {Level: "info", Format: "xml"}, {Level: "info", FilePath: "/no/such/dir/x"},
+	} {
+		if _, _, err := Setup(cfg); err == nil {
+			t.Errorf("%+v accepted", cfg)
+		}
+	}
+}

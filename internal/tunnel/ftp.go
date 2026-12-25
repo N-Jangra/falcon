@@ -53,6 +53,16 @@ func passiveText(addr *net.TCPAddr, extended bool) string {
 		strings.ReplaceAll(ip.String(), ".", ","), addr.Port>>8, addr.Port&0xff)
 }
 
+// command splits an FTP command line into its verb and argument.
+func command(line []byte) (verb, argument string) {
+	// Telnet control bytes may come first (RFC 959, used with ABOR).
+	text := strings.TrimLeftFunc(strings.TrimRight(string(line), "\r\n"), func(r rune) bool {
+		return r < 'A' || r > 'z'
+	})
+	verb, argument, _ = strings.Cut(text, " ")
+	return strings.ToUpper(verb), argument
+}
+
 // eachLine passes src to fn a line at a time, until src ends or fn fails.
 // A line longer than the buffer is passed on in pieces.
 func eachLine(src io.Reader, fn func(line []byte) error) error {

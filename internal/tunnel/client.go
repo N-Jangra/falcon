@@ -6,14 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/njangra/falcon-tunnel/internal/auth"
 	"github.com/njangra/falcon-tunnel/internal/config"
+	"github.com/njangra/falcon-tunnel/internal/guard"
+	"github.com/njangra/falcon-tunnel/internal/stats"
 	"github.com/njangra/falcon-tunnel/pkg/protocol"
 	"github.com/sirupsen/logrus"
 )
@@ -25,6 +27,11 @@ type Client struct {
 	tlsCfg  *tls.Config
 	mu      sync.Mutex
 	running bool
+
+	transfers transfers
+	guard     *guard.Guard
+	audit     *slog.Logger
+	stats     *stats.Collector
 }
 
 // NewClient constructs a Client with defaults.
@@ -32,11 +39,45 @@ func NewClient(cfg config.Config, logger *logrus.Logger, tlsCfg *tls.Config) *Cl
 	if logger == nil {
 		logger = logrus.New()
 	}
+	rules := rulesOf(cfg)
+	// Failed logins are the server's matter.
+	rules.LoginFailuresPerMinute = 0
+	g, err := guard.New(rules)
+	if err != nil {
+		logger.WithError(err).Error("bad access rules")
+		g, _ = guard.New(guard.Rules{Deny: []string{"0.0.0.0/0", "::/0"}})
+	}
 	return &Client{
+		guard:  g,
+		audit:  slog.New(slog.DiscardHandler),
 		cfg:    cfg,
 		logger: logger,
 		tlsCfg: tlsCfg,
+		stats:  stats.New(),
 	}
+}
+
+// SetAudit records connections. Call it before Start.
+func (c *Client) SetAudit(audit *slog.Logger) { c.audit = audit }
+
+// Reload applies the access rules and connection limit while running.
+func (c *Client) Reload(cfg config.Config) error {
+	rules := rulesOf(cfg)
+	rules.LoginFailuresPerMinute = 0
+	return c.guard.Set(rules)
+}
+
+// Stats returns the client's counters.
+func (c *Client) Stats() *stats.Collector { return c.stats }
+
+// Ready reports whether the tunnel server accepts connections.
+func (c *Client) Ready(ctx context.Context) error {
+	conn, err := c.dialOnce(ctx)
+	if err != nil {
+		c.logger.WithError(err).Warn("readiness check failed")
+		return err
+	}
+	return conn.Close()
 }
 
 // Start begins listening on the configured local FTP port and forwarding connections.
@@ -65,12 +106,18 @@ func (c *Client) Start(ctx context.Context) error {
 		_ = ln.Close()
 	}()
 
+	// Sessions outlive ctx while their transfers finish.
+	connCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+
 	var wg sync.WaitGroup
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			select {
 			case <-ctx.Done():
+				c.transfers.wait(c.cfg.Client.ShutdownTimeout)
+				cancel()
 				wg.Wait()
 				return nil
 			default:
@@ -79,10 +126,18 @@ func (c *Client) Start(ctx context.Context) error {
 			}
 		}
 
+		if why := c.guard.Admit(conn.RemoteAddr()); why != "" {
+			c.logger.WithField("remote", conn.RemoteAddr().String()).Warn("refused: " + why)
+			c.audit.Warn("refused", "remote", conn.RemoteAddr().String(), "reason", why)
+			c.stats.Reject()
+			_ = conn.Close()
+			continue
+		}
+
 		wg.Add(1)
 		go func(localConn net.Conn) {
 			defer wg.Done()
-			if err := c.handleLocalConn(ctx, localConn); err != nil {
+			if err := c.handleLocalConn(connCtx, localConn); err != nil {
 				c.logger.WithError(err).Warn("ftp session failed")
 			}
 		}(conn)
@@ -94,17 +149,22 @@ func (c *Client) Start(ctx context.Context) error {
 func (c *Client) open(ctx context.Context, port int) (net.Conn, error) {
 	conn, err := c.dialWithRetry(ctx)
 	if err != nil {
+		c.stats.DialFailed()
 		return nil, err
 	}
 	if c.cfg.Auth.Enabled {
 		if err := auth.HandshakeClient(conn, c.cfg.Client.Password, c.cfg.Client.Timeout); err != nil {
 			_ = conn.Close()
+			c.stats.LoginFailed()
 			return nil, fmt.Errorf("auth handshake: %w", err)
 		}
 	}
 	msg := protocol.Message{Type: protocol.MsgOpen}
 	if port != 0 {
 		msg.Payload = []byte(strconv.Itoa(port))
+		if level := c.cfg.Client.Compression; level != 0 {
+			msg.Payload = fmt.Appendf(msg.Payload, " z%d", level)
+		}
 	}
 	frame, err := protocol.Encode(msg)
 	if err == nil {
@@ -114,10 +174,21 @@ func (c *Client) open(ctx context.Context, port int) (net.Conn, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("send open: %w", err)
 	}
+	if port == 0 {
+		return newClientFrames(conn, c.cfg.Client.Heartbeat), nil
+	}
+	if level := c.cfg.Client.Compression; level != 0 {
+		z, err := newZipped(conn, level)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return z, nil
+	}
 	return conn, nil
 }
 
-func (c *Client) handleLocalConn(ctx context.Context, localConn net.Conn) error {
+func (c *Client) handleLocalConn(ctx context.Context, localConn net.Conn) (err error) {
 	defer localConn.Close()
 
 	tunnelConn, err := c.open(ctx, 0)
@@ -131,10 +202,20 @@ func (c *Client) handleLocalConn(ctx context.Context, localConn net.Conn) error 
 		_ = tunnelConn.Close()
 	})()
 
+	count := c.stats.Open(stats.Session, localConn.RemoteAddr().String())
 	c.logger.WithFields(logrus.Fields{
+		"id":     count.ID,
 		"local":  localConn.RemoteAddr().String(),
 		"server": c.cfg.Client.TunnelAddr,
 	}).Info("ftp session started (client)")
+	defer func() { c.logger.WithFields(count.Close(err)).Info("ftp session ended (client)") }()
+
+	count.OnKill(func() {
+		_ = localConn.Close()
+		_ = tunnelConn.Close()
+	})
+	c.audit.Info("session started", "id", count.ID, "remote", localConn.RemoteAddr().String())
+	defer c.audit.Info("session ended", "id", count.ID)
 
 	// Both directions write to the FTP program.
 	var writeMu sync.Mutex
@@ -151,12 +232,12 @@ func (c *Client) handleLocalConn(ctx context.Context, localConn net.Conn) error 
 	done := make(chan error, 2)
 	go func() {
 		done <- eachLine(localConn, func(line []byte) error {
-			switch verb := strings.ToUpper(strings.TrimSpace(string(line))); {
 			// The tunnel cannot follow connections made back to this side,
 			// nor read replies the FTP program encrypts itself.
-			case strings.HasPrefix(verb, "PORT ") || strings.HasPrefix(verb, "EPRT "):
+			switch verb, _ := command(line); verb {
+			case "PORT", "EPRT":
 				return reply([]byte("502 Use passive mode through this tunnel.\r\n"))
-			case strings.HasPrefix(verb, "AUTH "):
+			case "AUTH":
 				return reply([]byte("502 Use plain FTP; the tunnel provides encryption.\r\n"))
 			}
 			_, err := tunnelConn.Write(line)
@@ -237,9 +318,18 @@ func (c *Client) listenData(ctx context.Context, control net.Conn, port int, wg 
 				_ = conn.Close()
 				_ = tunnelConn.Close()
 			})()
-			if err := relay(conn, tunnelConn, c.cfg.Client.IdleTimeout); err != nil {
-				c.logger.WithError(err).Debug("data connection closed with error")
+			defer c.transfers.start()()
+			count := c.stats.Open(stats.Transfer, conn.RemoteAddr().String())
+			count.OnKill(func() {
+				_ = conn.Close()
+				_ = tunnelConn.Close()
+			})
+			err = relay(&counted{conn, count.Up}, &counted{tunnelConn, count.Down}, c.cfg.Client.IdleTimeout)
+			done := c.logger.WithFields(count.Close(err))
+			if err != nil {
+				done = done.WithError(err)
 			}
+			done.Info("transfer ended (client)")
 			return
 		}
 	}()
@@ -285,7 +375,11 @@ func (c *Client) dialOnce(ctx context.Context) (net.Conn, error) {
 	if dialTimeout == 0 {
 		dialTimeout = 30 * time.Second
 	}
-	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: c.cfg.Client.KeepAlive}
+	keepAlive := c.cfg.Client.KeepAlive
+	if keepAlive == 0 {
+		keepAlive = -1 // off; zero would mean Go's own default
+	}
+	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: keepAlive}
 	if c.tlsCfg != nil {
 		tlsDialer := tls.Dialer{
 			NetDialer: dialer,
