@@ -26,9 +26,9 @@ const (
 // Payload semantics:
 // - MsgAuth: plaintext password or token (later)
 // - MsgAuthResponse: "ok" or error string
-// - MsgData: raw FTP payload
-// - MsgClose: optional reason text
-// - MsgHeartbeat: empty payload
+// - MsgOpen: empty, or a data port as text
+// - MsgData, MsgHeartbeat: command connections only
+// MsgClose is reserved and not sent.
 type Message struct {
 	Type    MessageType
 	Payload []byte
@@ -63,7 +63,11 @@ func Encode(msg Message) ([]byte, error) {
 
 // Decode reads a single frame from r and returns a Message.
 // Caller should wrap r with a deadline on network connections.
-func Decode(r io.Reader) (*Message, error) {
+func Decode(r io.Reader) (*Message, error) { return DecodeLimit(r, maxPayload) }
+
+// DecodeLimit is Decode refusing payloads above limit, for use before the peer
+// has logged in.
+func DecodeLimit(r io.Reader, limit uint32) (*Message, error) {
 	header := make([]byte, headerSize)
 	if _, err := io.ReadFull(r, header); err != nil {
 		if errors.Is(err, io.ErrUnexpectedEOF) {
@@ -73,13 +77,14 @@ func Decode(r io.Reader) (*Message, error) {
 	}
 	msgType := MessageType(header[0])
 	length := binary.BigEndian.Uint32(header[1:])
-	if length > maxPayload {
+	if length > min(limit, maxPayload) {
 		return nil, ErrFrameTooLarge
 	}
 	payload := make([]byte, length)
 	if length > 0 {
 		if _, err := io.ReadFull(r, payload); err != nil {
-			if errors.Is(err, io.ErrUnexpectedEOF) {
+			// The header promised a payload, so any end here is too early.
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return nil, ErrIncompleteFrame
 			}
 			return nil, err
