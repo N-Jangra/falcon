@@ -100,7 +100,7 @@ func TestClientEndToEndEcho(t *testing.T) {
 	defer ftpClient.Close()
 	_ = ftpClient.SetDeadline(time.Now().Add(2 * time.Second))
 
-	payload := []byte("hello through tunnel")
+	payload := []byte("hello through tunnel\r\n")
 	if _, err := ftpClient.Write(payload); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestClientEndToEndEchoTLS(t *testing.T) {
 	defer ftpClient.Close()
 	_ = ftpClient.SetDeadline(time.Now().Add(2 * time.Second))
 
-	payload := []byte("hello through tls tunnel")
+	payload := []byte("hello through tls tunnel\r\n")
 	if _, err := ftpClient.Write(payload); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestClientReconnectsAfterServerStarts(t *testing.T) {
 	defer ftpClient.Close()
 	_ = ftpClient.SetDeadline(time.Now().Add(2 * time.Second))
 
-	msg := []byte("retry-success")
+	msg := []byte("retry-success\r\n")
 	if _, err := ftpClient.Write(msg); err != nil {
 		t.Fatalf("write: %v", err)
 	}

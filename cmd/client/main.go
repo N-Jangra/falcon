@@ -21,12 +21,16 @@ func main() {
 	}
 
 	ov := config.OverridesFromFlags(flags)
+	// Keeps the password out of the process list and the config file.
+	if v := os.Getenv("FALCON_PASSWORD"); v != "" && ov.ClientPassword == nil {
+		ov.ClientPassword = &v
+	}
 	configPath := ""
 	if ov.ConfigPath != nil {
 		configPath = *ov.ConfigPath
 	}
 
-	cfg, err := config.Build(configPath, ov)
+	cfg, err := config.BuildClient(configPath, ov)
 	if err != nil {
 		log.Fatalf("config error: %v", err)
 	}

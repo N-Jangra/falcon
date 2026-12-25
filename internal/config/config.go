@@ -32,6 +32,7 @@ type ServerConfig struct {
 type ClientConfig struct {
 	TunnelAddr     string        `yaml:"tunnel_addr"`
 	LocalFTPPort   int           `yaml:"local_ftp_port"`
+	ListenHost     string        `yaml:"listen_host"` // default 127.0.0.1
 	Timeout        time.Duration `yaml:"timeout"`
 	Password       string        `yaml:"password"` // plaintext password to send when auth is enabled
 	IdleTimeout    time.Duration `yaml:"idle_timeout"`
@@ -179,6 +180,23 @@ var (
 	ErrInvalidPoolSize         = errors.New("pool size must be > 0")
 	ErrInvalidRetries          = errors.New("max retries must be >= 0")
 )
+
+// ValidateServer checks only what the tunnel server needs.
+func ValidateServer(cfg *Config) error {
+	c := *cfg
+	// Fill in the other side so that its absence is not an error.
+	c.Client.TunnelAddr, c.Client.Password = "unused", "unused"
+	return Validate(&c)
+}
+
+// ValidateClient checks only what the tunnel client needs.
+func ValidateClient(cfg *Config) error {
+	c := *cfg
+	c.Server.FTPServerAddr, c.Auth.PasswordHash = "unused", "unused"
+	// The certificate and key stay on the server.
+	c.TLS.CertFile, c.TLS.KeyFile = "unused", "unused"
+	return Validate(&c)
+}
 
 // Validate checks required and minimal values.
 func Validate(cfg *Config) error {
@@ -571,6 +589,20 @@ func OverridesFromFlags(f *CLIFlags) Overrides {
 
 // Build constructs a Config using defaults, optional file, and overrides.
 func Build(filePath string, overrides Overrides) (*Config, error) {
+	return build(filePath, overrides, Validate)
+}
+
+// BuildServer is Build for the tunnel server.
+func BuildServer(filePath string, overrides Overrides) (*Config, error) {
+	return build(filePath, overrides, ValidateServer)
+}
+
+// BuildClient is Build for the tunnel client.
+func BuildClient(filePath string, overrides Overrides) (*Config, error) {
+	return build(filePath, overrides, ValidateClient)
+}
+
+func build(filePath string, overrides Overrides, validate func(*Config) error) (*Config, error) {
 	var cfg Config
 	if filePath != "" {
 		loaded, err := LoadFile(filePath)
@@ -586,7 +618,7 @@ func Build(filePath string, overrides Overrides) (*Config, error) {
 		return nil, err
 	}
 	ApplyDefaults(&cfg)
-	if err := Validate(&cfg); err != nil {
+	if err := validate(&cfg); err != nil {
 		return nil, err
 	}
 	return &cfg, nil

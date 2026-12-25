@@ -11,8 +11,20 @@
 - `2` - `MsgData`: raw FTP data proxied between client and server.
 - `3` - `MsgClose`: optional human-readable reason for closing.
 - `4` - `MsgHeartbeat`: keep-alive ping/pong (payload optional).
+- `5` - `MsgOpen`: what the connection is for. Empty payload: an FTP command connection. A port number as text: the data connection for that passive port.
+
+After the handshake and `MsgOpen`, the connection carries raw FTP bytes without
+framing. `MsgData`, `MsgClose` and `MsgHeartbeat` are reserved and not sent.
+
+## Passive mode
+
+The server notes the port in each `227` or `229` reply and accepts one data
+connection for it, within a minute, to the FTP server's own host only. The
+client rewrites the reply to a port it listens on for the FTP program.
 
 ## Authentication Handshake
+Skipped when authentication is off.
+
 1. Client sends `MsgAuth` with password.
 2. Server validates using bcrypt hash from config.
 3. Server replies with `MsgAuthResponse` containing `"ok"` or an error string.

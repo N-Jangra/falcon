@@ -6,15 +6,18 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/njangra/falcon-tunnel/internal/auth"
 	"github.com/njangra/falcon-tunnel/internal/config"
+	"github.com/njangra/falcon-tunnel/pkg/protocol"
 	"github.com/sirupsen/logrus"
 )
 
-// Server is a minimal TCP tunnel server that authenticates clients and proxies bytes to an FTP server.
+// Server authenticates clients and carries their FTP sessions to an FTP server.
 type Server struct {
 	cfg           config.Config
 	authenticator *auth.Authenticator
@@ -27,6 +30,8 @@ type Server struct {
 	wg      sync.WaitGroup
 
 	pool *connPool
+
+	announced map[int]time.Time // guarded by connMu
 }
 
 // NewServer constructs a Server.
@@ -45,6 +50,7 @@ func NewServer(cfg config.Config, authenticator *auth.Authenticator, logger *log
 		conns:         make(map[uint64]net.Conn),
 		maxConn:       cfg.Server.MaxConnections,
 		pool:          pool,
+		announced:     make(map[int]time.Time),
 	}
 }
 
@@ -74,7 +80,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			defer s.wg.Done()
 			defer s.unregisterConn(c)
 			if err := s.handleConn(ctx, c); err != nil {
-				s.logger.WithError(err).Debug("connection closed with error")
+				s.logger.WithError(err).WithField("remote", c.RemoteAddr().String()).Warn("connection failed")
 			}
 		}(conn)
 	}
@@ -87,50 +93,124 @@ func (s *Server) handleConn(ctx context.Context, tunnelConn net.Conn) error {
 		}
 	}
 
-	s.logger.WithField("ftp", s.cfg.Server.FTPServerAddr).Debug("acquiring ftp connection")
-	acquireCtx, cancel := context.WithTimeout(context.Background(), s.cfg.Server.Timeout)
+	port, err := s.readOpen(tunnelConn)
+	if err != nil {
+		return err
+	}
+	if port != 0 {
+		return s.handleData(ctx, tunnelConn, port)
+	}
+	return s.handleControl(ctx, tunnelConn)
+}
+
+// readOpen reads what the client wants: 0 for a command connection, else the
+// data port.
+func (s *Server) readOpen(conn net.Conn) (int, error) {
+	if s.cfg.Server.Timeout > 0 {
+		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.Server.Timeout))
+		defer conn.SetReadDeadline(time.Time{})
+	}
+	msg, err := protocol.Decode(conn)
+	if err != nil {
+		return 0, fmt.Errorf("read open message: %w", err)
+	}
+	if msg.Type != protocol.MsgOpen {
+		return 0, errors.New("expected an open message")
+	}
+	if len(msg.Payload) == 0 {
+		return 0, nil
+	}
+	port, err := strconv.Atoi(string(msg.Payload))
+	if err != nil || port < 1 || port > 65535 {
+		return 0, errors.New("bad data port")
+	}
+	return port, nil
+}
+
+// handleControl carries one FTP command connection. The FTP server applies its
+// own idle limit to it; it must stay open while a long transfer runs.
+func (s *Server) handleControl(ctx context.Context, tunnelConn net.Conn) error {
+	acquireCtx, cancel := context.WithTimeout(ctx, s.cfg.Server.Timeout)
 	defer cancel()
 	ftpConn, err := s.pool.Acquire(acquireCtx)
 	if err != nil {
 		return fmt.Errorf("dial ftp server: %w", err)
 	}
-	s.logger.WithField("ftp", s.cfg.Server.FTPServerAddr).Debug("ftp connection acquired")
-	if ftpConn == nil {
-		return fmt.Errorf("dial ftp server: nil connection")
-	}
+	defer s.pool.Release(ftpConn, false)
+	defer context.AfterFunc(ctx, func() { _ = ftpConn.Close() })()
 
 	s.logger.WithFields(logrus.Fields{
 		"remote": tunnelConn.RemoteAddr().String(),
 		"ftp":    s.cfg.Server.FTPServerAddr,
-	}).Info("proxy connection established")
+	}).Info("ftp session started")
 
-	copyErr := proxyWithIdle(tunnelConn, ftpConn, s.cfg.Server.IdleTimeout)
-	s.pool.Release(ftpConn, copyErr == nil)
-	return copyErr
+	done := make(chan error, 2)
+	go func() {
+		_, err := io.Copy(ftpConn, tunnelConn)
+		done <- err
+	}()
+	go func() {
+		done <- eachLine(ftpConn, func(line []byte) error {
+			// Noted before the client sees it, so the port is ready in time.
+			if port, _, ok := passivePort(string(line)); ok {
+				s.allow(port)
+			}
+			_, err := tunnelConn.Write(line)
+			return err
+		})
+	}()
+
+	err = <-done
+	_ = tunnelConn.Close()
+	_ = ftpConn.Close()
+	<-done
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
 }
 
-func proxy(a, b net.Conn) error {
-	errs := make(chan error, 2)
-	// Copy in both directions and close the opposite side when done.
-	go func() {
-		_, err := io.Copy(a, b)
-		_ = a.Close()
-		errs <- err
-	}()
-	go func() {
-		_, err := io.Copy(b, a)
-		_ = b.Close()
-		errs <- err
-	}()
+// handleData carries one listing or transfer, only to a port the FTP server has
+// just announced, so that the tunnel cannot be used to reach anything else.
+func (s *Server) handleData(ctx context.Context, tunnelConn net.Conn, port int) error {
+	if !s.claim(port) {
+		return fmt.Errorf("data port %d was not announced by the ftp server", port)
+	}
+	host, _, err := net.SplitHostPort(s.cfg.Server.FTPServerAddr)
+	if err != nil {
+		return fmt.Errorf("ftp server address: %w", err)
+	}
+	dialer := &net.Dialer{Timeout: s.cfg.Server.Timeout}
+	ftpConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return fmt.Errorf("dial ftp data port: %w", err)
+	}
+	defer context.AfterFunc(ctx, func() { _ = ftpConn.Close() })()
+	return relay(tunnelConn, ftpConn, s.cfg.Server.IdleTimeout)
+}
 
-	// Return the first non-nil error (if any).
-	var firstErr error
-	for i := 0; i < 2; i++ {
-		if err := <-errs; err != nil && firstErr == nil && !errors.Is(err, net.ErrClosed) {
-			firstErr = err
+// How long an announced data port may be claimed.
+const announcedFor = time.Minute
+
+func (s *Server) allow(port int) {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	now := time.Now()
+	for p, until := range s.announced {
+		if now.After(until) {
+			delete(s.announced, p)
 		}
 	}
-	return firstErr
+	s.announced[port] = now.Add(announcedFor)
+}
+
+// claim takes an announced port; each announcement is good for one connection.
+func (s *Server) claim(port int) bool {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	until, ok := s.announced[port]
+	delete(s.announced, port)
+	return ok && time.Now().Before(until)
 }
 
 func (s *Server) registerConn(c net.Conn) bool {

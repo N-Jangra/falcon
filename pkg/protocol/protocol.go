@@ -17,6 +17,9 @@ const (
 	MsgData
 	MsgClose
 	MsgHeartbeat
+	// MsgOpen follows authentication. An empty payload asks for an FTP command
+	// connection; a port number asks for the data connection announced there.
+	MsgOpen
 )
 
 // Message is the base frame type for tunnel communication.

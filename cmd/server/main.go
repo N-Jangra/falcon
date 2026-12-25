@@ -28,7 +28,7 @@ func main() {
 		configPath = *ov.ConfigPath
 	}
 
-	cfg, err := config.Build(configPath, ov)
+	cfg, err := config.BuildServer(configPath, ov)
 	if err != nil {
 		log.Fatalf("config error: %v", err)
 	}

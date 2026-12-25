@@ -8,6 +8,7 @@ import (
 
 	"github.com/njangra/falcon-tunnel/internal/auth"
 	"github.com/njangra/falcon-tunnel/internal/config"
+	"github.com/njangra/falcon-tunnel/pkg/protocol"
 	"github.com/sirupsen/logrus"
 )
 
@@ -65,7 +66,16 @@ func TestServerProxiesData(t *testing.T) {
 		t.Fatalf("handshake client: %v", err)
 	}
 
-	payload := []byte("ping over tunnel")
+	open, err := protocol.Encode(protocol.Message{Type: protocol.MsgOpen})
+	if err != nil {
+		t.Fatalf("encode open: %v", err)
+	}
+	if _, err := clientConn.Write(open); err != nil {
+		t.Fatalf("send open: %v", err)
+	}
+	_ = clientConn.SetDeadline(time.Now().Add(2 * time.Second))
+
+	payload := []byte("ping over tunnel\r\n")
 	if _, err := clientConn.Write(payload); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
