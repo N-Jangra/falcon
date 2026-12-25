@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Falcon Tunnel</title>
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --text:#1d2330; --dim:#687084; --line:#e3e6ec; --good:#1a7f4b; --bad:#c0392b; --accent:#2f6fde; }
+@media (prefers-color-scheme: dark) { :root { --bg:#14171d; --card:#1d212a; --text:#e6e9f0; --dim:#9aa2b4; --line:#2c3240; --good:#4cc38a; --bad:#ff6b5e; --accent:#6ea0ff; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+main { max-width: 1000px; margin: 0 auto; padding: 24px 16px; }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 20px; margin: 0; margin-right: auto; }
+h2 { font-size: 15px; margin: 24px 0 8px; }
+#state { font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+.card, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.card span { color: var(--dim); display: block; }
+.card b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.panel { overflow-x: auto; }
+canvas { width: 100%; height: 120px; display: block; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+th { color: var(--dim); font-weight: 500; }
+button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+.up { color: var(--accent); } .down { color: var(--good); } .bad { color: var(--bad); } .good { color: var(--good); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Falcon Tunnel</h1>
+    <span id="state">Loading…</span>
+    <button id="reload" hidden>Reload settings</button>
+  </header>
+  <p id="note" role="status"></p>
+  <div class="cards" id="cards"></div>
+  <h2>Speed, last 5 minutes <small><span class="down">■ download</span> <span class="up">■ upload</span></small></h2>
+  <div class="panel"><canvas id="chart" aria-label="Transfer speed over time"></canvas></div>
+  <h2>Open connections</h2>
+  <div class="panel">
+    <table>
+      <thead><tr><th>ID</th><th>Kind</th><th>From</th><th>Age</th><th>Up</th><th>Down</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const history = [];
+let admin = false;
+
+function size(n) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  return n.toFixed(i ? 1 : 0) + " " + units[i];
+}
+function age(s) {
+  s = Math.floor(s);
+  if (s < 60) return s + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min " + (s % 60) + " s";
+  return Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min";
+}
+// Everything from the server goes in as text, never as markup.
+function element(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+async function act(path, done) {
+  const res = await fetch(path, { method: "POST", headers: { "X-Falcon-Admin": "1" } });
+  $("note").textContent = res.ok ? done : "Failed: " + (await res.text());
+  refresh();
+}
+function draw() {
+  const c = $("chart"), ratio = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  c.width = w * ratio; c.height = h * ratio;
+  const g = c.getContext("2d");
+  g.scale(ratio, ratio);
+  const top = Math.max(1000, ...history.flatMap(p => [p.up, p.down]));
+  const style = getComputedStyle(document.body);
+  for (const [key, color] of [["down", "--good"], ["up", "--accent"]]) {
+    g.beginPath();
+    history.forEach((p, i) => {
+      const x = w - (history.length - 1 - i) * (w / 149), y = h - 4 - p[key] / top * (h - 20);
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    });
+    g.strokeStyle = style.getPropertyValue(color);
+    g.lineWidth = 2;
+    g.stroke();
+  }
+  g.fillStyle = style.getPropertyValue("--dim");
+  g.fillText(size(top) + "/s", 2, 10);
+}
+async function refresh() {
+  try {
+    const [status, stats] = await Promise.all(["status", "stats"].map(async p => {
+      const res = await fetch(p);
+      if (!res.ok) throw new Error(res.status);
+      return res.json();
+    }));
+    admin = status.admin;
+    $("reload").hidden = !admin;
+    $("state").textContent = (status.ready ? "Ready" : "Next hop unreachable") + " · up " + age(status.uptime_seconds);
+    $("state").className = status.ready ? "good" : "bad";
+    const cards = [
+      ["Sessions", stats.sessions.active, stats.sessions.total + " in total"],
+      ["Transfers", stats.transfers.active, stats.transfers.total + " in total, " + stats.transfers.failed + " failed"],
+      ["Download", size(stats.bytes_down_per_second) + "/s", size(stats.bytes_down) + " in total"],
+      ["Upload", size(stats.bytes_up_per_second) + "/s", size(stats.bytes_up) + " in total"],
+      ["Failed logins", stats.login_failures, ""],
+      ["Refused", stats.rejected_connections, stats.dial_failures + " dial failures"],
+    ];
+    $("cards").replaceChildren(...cards.map(([name, value, detail]) => {
+      const card = element("div", undefined, "card");
+      card.append(element("span", name), element("b", value), element("span", detail));
+      return card;
+    }));
+    $("rows").replaceChildren(...stats.connections.map(c => {
+      const row = element("tr");
+      for (const v of [c.id, c.kind, c.remote, age(c.seconds), size(c.bytes_up), size(c.bytes_down)]) row.append(element("td", v));
+      const cell = element("td");
+      if (admin) {
+        const b = element("button", "Close");
+        b.onclick = () => act("admin/kill/" + c.id, "Closed connection " + c.id);
+        cell.append(b);
+      }
+      row.append(cell);
+      return row;
+    }));
+    if (!stats.connections.length) {
+      const row = element("tr"), cell = element("td", "None");
+      cell.colSpan = 7;
+      row.append(cell);
+      $("rows").append(row);
+    }
+    history.push({ up: stats.bytes_up_per_second, down: stats.bytes_down_per_second });
+    if (history.length > 150) history.shift();
+    draw();
+  } catch (e) {
+    $("state").textContent = "Cannot reach Falcon (" + e.message + ")";
+    $("state").className = "bad";
+  }
+}
+$("reload").onclick = () => act("admin/reload", "Settings reloaded");
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
