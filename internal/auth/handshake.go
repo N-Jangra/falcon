@@ -11,6 +11,9 @@ import (
 	"github.com/njangra/falcon-tunnel/pkg/protocol"
 )
 
+// The longest password read from a peer that has not logged in.
+const maxPassword = 1024
+
 var (
 	// ErrAuthFailed indicates authentication failed.
 	ErrAuthFailed = errors.New("authentication failed")
@@ -29,7 +32,7 @@ func HandshakeServer(conn net.Conn, authenticator *Authenticator, deadline time.
 	}
 	defer conn.SetDeadline(time.Time{})
 
-	msg, err := protocol.Decode(conn)
+	msg, err := protocol.DecodeLimit(conn, maxPassword)
 	if err != nil {
 		return fmt.Errorf("read auth message: %w", err)
 	}
