@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">Falcon Tunnel: FTP over a secure shell-like tunnel</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f3b73"/>
+      <stop offset="1" stop-color="#0c1530"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="176" r="138" fill="none" stroke="#6ea0ff" stroke-width="10" opacity=".4"/>
+
+  <!-- falcon, diving -->
+  <g transform="translate(256 176) scale(.72) rotate(45) translate(-256 -270)">
+    <path fill="#fff" d="
+        M256 436
+        C240 418 230 392 228 362
+        C224 330 214 306 196 286
+        C150 244 122 180 126 92
+        C150 160 190 208 236 232
+        C238 208 238 188 232 162
+        L214 100 L256 132 L298 100 L280 162
+        C274 188 274 208 276 232
+        C322 208 362 160 386 92
+        C390 180 362 244 316 286
+        C298 306 288 330 284 362
+        C282 392 272 418 256 436 Z"/>
+      <!-- beak -->
+      <path fill="#ffb224" d="M238 404 Q256 397 274 404 Q270 428 256 446 Q242 428 238 404 Z"/>
+      <!-- eyes -->
+      <circle cx="245" cy="388" r="6.5" fill="#0c1530"/>
+      <circle cx="267" cy="388" r="6.5" fill="#0c1530"/>
+  </g>
+
+  <!-- SSH: a terminal prompt -->
+  <g transform="translate(52 334)">
+    <rect width="196" height="132" rx="20" fill="#050a18" stroke="#6ea0ff" stroke-width="7"/>
+    <g fill="#6ea0ff"><circle cx="24" cy="22" r="6"/><circle cx="44" cy="22" r="6"/><circle cx="64" cy="22" r="6"/></g>
+    <g fill="none" stroke="#4cd990" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M38 52 L76 78 L38 104"/>
+      <path d="M100 104 H154"/>
+    </g>
+  </g>
+
+  <!-- FTP: files up and down -->
+  <g transform="translate(264 334)">
+    <rect width="196" height="132" rx="20" fill="#fff"/>
+    <g fill="none" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="#1f3b73" d="M62 62 V20 M44 37 L62 19 L80 37"/>
+      <path stroke="#f08c00" d="M134 20 V62 M116 45 L134 63 L152 45"/>
+      <!-- the letters F T P, as lines so that no font is needed -->
+      <path stroke="#0c1530" d="M38 112 V82 H64 M38 97 H58 M82 82 H114 M98 82 V112 M132 112 V82 H149 C166 82 166 99 149 99 H132"/>
+    </g>
+  </g>
+</svg>

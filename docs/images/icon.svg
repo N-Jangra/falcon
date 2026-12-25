@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">Falcon Tunnel</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f3b73"/>
+      <stop offset="1" stop-color="#0c1530"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- the tunnel, seen end on -->
+  <g fill="none" stroke="#6ea0ff">
+    <circle cx="256" cy="256" r="196" stroke-width="14" opacity=".55"/>
+    <circle cx="256" cy="256" r="142" stroke-width="10" opacity=".32"/>
+    <circle cx="256" cy="256" r="94" stroke-width="7" opacity=".18"/>
+  </g>
+
+  <!-- a falcon diving, wings swept back -->
+  <g transform="rotate(45 256 256)">
+    <path fill="#fff" d="
+      M256 436
+      C240 418 230 392 228 362
+      C224 330 214 306 196 286
+      C150 244 122 180 126 92
+      C150 160 190 208 236 232
+      C238 208 238 188 232 162
+      L214 100 L256 132 L298 100 L280 162
+      C274 188 274 208 276 232
+      C322 208 362 160 386 92
+      C390 180 362 244 316 286
+      C298 306 288 330 284 362
+      C282 392 272 418 256 436 Z"/>
+    <!-- beak -->
+    <path fill="#ffb224" d="M238 404 Q256 397 274 404 Q270 428 256 446 Q242 428 238 404 Z"/>
+    <!-- eyes -->
+    <circle cx="245" cy="388" r="6.5" fill="#0c1530"/>
+    <circle cx="267" cy="388" r="6.5" fill="#0c1530"/>
+  </g>
+</svg>

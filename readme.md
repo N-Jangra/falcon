@@ -1,4 +1,8 @@
-# Falcon Tunnel
+<p align="center">
+  <img src="icon.svg" alt="Falcon Tunnel icon" width="160">
+</p>
+
+<h1 align="center">Falcon Tunnel</h1>
 
 Reach an FTP server from anywhere, encrypted and without opening the FTP server
 to the internet.
