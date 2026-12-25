@@ -1,10 +1,12 @@
 server:
   listen_addr: ":8080"
   ftp_server_addr: "ftp.internal:21"
-  max_connections: 100
+  max_connections: 250
   timeout: 30s
   idle_timeout: 60s
-  pool_size: 50
+  pool_size: 100
+  spare_connections: 0 # ftp connections opened in advance
+  shutdown_timeout: 10s # on exit, let transfers finish
 
 client:
   tunnel_addr: "tunnel.internal:8080"
@@ -13,9 +15,12 @@ client:
   timeout: 30s
   idle_timeout: 60s
   keepalive: 30s
+  heartbeat: 30s # on command connections, 0s for none
+  compression: 0 # gzip level 1-9 for transfers
   max_retries: 3
   backoff_initial: 500ms
   backoff_max: 5s
+  shutdown_timeout: 10s
   password: "changeme" # plaintext password the client sends when auth is enabled
 
 auth:
@@ -32,7 +37,24 @@ tls:
   insecure_skip_verify: false
   cert_fingerprint: "" # optional SHA-256 hex (no colons) to pin server cert
 
+status:
+  listen_addr: "" # e.g. "127.0.0.1:9090" for /healthz, /readyz, /stats
+  log_interval: 0s
+  dashboard: false # needs password_hash
+  password_hash: "" # for the dashboard and bin/admin
+
+access:
+  allow: [] # addresses or CIDR blocks; empty allows all
+  deny: []
+
+limits: # 0 is no limit
+  connections_per_minute: 0
+  login_failures_per_minute: 10
+  bytes_per_second: 0
+  bytes_per_second_per_transfer: 0
+
 log:
   level: "info"
   format: "text"
   file_path: ""
+  access_file: "" # audit log

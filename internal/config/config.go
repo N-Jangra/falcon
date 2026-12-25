@@ -1,13 +1,21 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/njangra/falcon-tunnel/internal/auth"
+	"github.com/njangra/falcon-tunnel/internal/guard"
+	"github.com/sirupsen/logrus"
+	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,28 +26,58 @@ type Config struct {
 	Auth   AuthConfig   `yaml:"auth"`
 	TLS    TLSConfig    `yaml:"tls"`
 	Log    LogConfig    `yaml:"log"`
+	Status StatusConfig `yaml:"status"`
+	Access AccessConfig `yaml:"access"`
+	Limits LimitsConfig `yaml:"limits"`
 }
 
 type ServerConfig struct {
-	ListenAddr     string        `yaml:"listen_addr"`
-	FTPServerAddr  string        `yaml:"ftp_server_addr"`
-	MaxConnections int           `yaml:"max_connections"`
-	Timeout        time.Duration `yaml:"timeout"`
-	IdleTimeout    time.Duration `yaml:"idle_timeout"`
-	PoolSize       int           `yaml:"pool_size"`
+	ListenAddr       string        `yaml:"listen_addr"`
+	FTPServerAddr    string        `yaml:"ftp_server_addr"`
+	MaxConnections   int           `yaml:"max_connections"`
+	Timeout          time.Duration `yaml:"timeout"`
+	IdleTimeout      time.Duration `yaml:"idle_timeout"`
+	PoolSize         int           `yaml:"pool_size"`
+	ShutdownTimeout  time.Duration `yaml:"shutdown_timeout"`  // wait for transfers on exit
+	SpareConnections int           `yaml:"spare_connections"` // ftp connections opened in advance
 }
 
 type ClientConfig struct {
-	TunnelAddr     string        `yaml:"tunnel_addr"`
-	LocalFTPPort   int           `yaml:"local_ftp_port"`
-	ListenHost     string        `yaml:"listen_host"` // default 127.0.0.1
-	Timeout        time.Duration `yaml:"timeout"`
-	Password       string        `yaml:"password"` // plaintext password to send when auth is enabled
-	IdleTimeout    time.Duration `yaml:"idle_timeout"`
-	KeepAlive      time.Duration `yaml:"keepalive"`
-	MaxRetries     int           `yaml:"max_retries"`
-	BackoffInitial time.Duration `yaml:"backoff_initial"`
-	BackoffMax     time.Duration `yaml:"backoff_max"`
+	TunnelAddr      string        `yaml:"tunnel_addr"`
+	LocalFTPPort    int           `yaml:"local_ftp_port"`
+	ListenHost      string        `yaml:"listen_host"` // default 127.0.0.1
+	Timeout         time.Duration `yaml:"timeout"`
+	Password        string        `yaml:"password"` // plaintext password to send when auth is enabled
+	IdleTimeout     time.Duration `yaml:"idle_timeout"`
+	KeepAlive       time.Duration `yaml:"keepalive"`
+	MaxRetries      int           `yaml:"max_retries"`
+	BackoffInitial  time.Duration `yaml:"backoff_initial"`
+	BackoffMax      time.Duration `yaml:"backoff_max"`
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"` // wait for transfers on exit
+	Heartbeat       time.Duration `yaml:"heartbeat"`        // on command connections; 0 is off
+	Compression     int           `yaml:"compression"`      // gzip level 1-9 for transfers, 0 is off
+}
+
+// StatusConfig is for health checks and statistics, on either program.
+type StatusConfig struct {
+	ListenAddr   string        `yaml:"listen_addr"`   // empty: no status pages
+	LogInterval  time.Duration `yaml:"log_interval"`  // 0: no periodic summary
+	Dashboard    bool          `yaml:"dashboard"`     // web page at /
+	PasswordHash string        `yaml:"password_hash"` // for the pages and admin actions
+}
+
+// AccessConfig says which addresses may connect.
+type AccessConfig struct {
+	Allow []string `yaml:"allow"`
+	Deny  []string `yaml:"deny"`
+}
+
+// LimitsConfig caps rates. 0 means no limit.
+type LimitsConfig struct {
+	ConnectionsPerMinute      int   `yaml:"connections_per_minute"`
+	LoginFailuresPerMinute    int   `yaml:"login_failures_per_minute"`
+	BytesPerSecond            int64 `yaml:"bytes_per_second"`
+	BytesPerSecondPerTransfer int64 `yaml:"bytes_per_second_per_transfer"`
 }
 
 type AuthConfig struct {
@@ -58,18 +96,29 @@ type TLSConfig struct {
 }
 
 type LogConfig struct {
-	Level    string `yaml:"level"`
-	FilePath string `yaml:"file_path"`
-	Format   string `yaml:"format"` // text or json
+	Level      string `yaml:"level"`
+	FilePath   string `yaml:"file_path"`
+	Format     string `yaml:"format"`      // text or json
+	AccessFile string `yaml:"access_file"` // audit log, one JSON object a line
 }
 
 // Load parses YAML bytes into Config.
 func Load(data []byte) (*Config, error) {
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := decode(data, &cfg); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// decode reads YAML over cfg, refusing keys it does not know.
+func decode(data []byte, cfg *Config) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
 }
 
 // LoadFile reads YAML configuration from a file path.
@@ -85,25 +134,29 @@ func LoadFile(path string) (*Config, error) {
 func Default() Config {
 	return Config{
 		Server: ServerConfig{
-			ListenAddr:     ":8080",
-			MaxConnections: 100,
-			Timeout:        30 * time.Second,
-			IdleTimeout:    60 * time.Second,
-			PoolSize:       50,
+			ListenAddr:      ":8080",
+			MaxConnections:  250,
+			Timeout:         30 * time.Second,
+			IdleTimeout:     60 * time.Second,
+			PoolSize:        100,
+			ShutdownTimeout: 10 * time.Second,
 		},
 		Client: ClientConfig{
-			LocalFTPPort:   2121,
-			Timeout:        30 * time.Second,
-			IdleTimeout:    60 * time.Second,
-			KeepAlive:      30 * time.Second,
-			MaxRetries:     3,
-			BackoffInitial: 500 * time.Millisecond,
-			BackoffMax:     5 * time.Second,
+			LocalFTPPort:    2121,
+			Heartbeat:       30 * time.Second,
+			Timeout:         30 * time.Second,
+			IdleTimeout:     60 * time.Second,
+			KeepAlive:       30 * time.Second,
+			MaxRetries:      3,
+			BackoffInitial:  500 * time.Millisecond,
+			BackoffMax:      5 * time.Second,
+			ShutdownTimeout: 10 * time.Second,
 		},
 		Auth: AuthConfig{
 			Enabled:      false,
 			PasswordHash: "",
 		},
+		Limits: LimitsConfig{LoginFailuresPerMinute: 10},
 		TLS: TLSConfig{
 			Enabled: false,
 		},
@@ -185,14 +238,22 @@ var (
 func ValidateServer(cfg *Config) error {
 	c := *cfg
 	// Fill in the other side so that its absence is not an error.
-	c.Client.TunnelAddr, c.Client.Password = "unused", "unused"
-	return Validate(&c)
+	c.Client.TunnelAddr, c.Client.Password = "unused:1", "unused"
+	if err := Validate(&c); err != nil {
+		return err
+	}
+	if c.Auth.Enabled {
+		if _, err := bcrypt.Cost([]byte(c.Auth.PasswordHash)); err != nil {
+			return fmt.Errorf("auth.password_hash is not a bcrypt hash: %w", err)
+		}
+	}
+	return nil
 }
 
 // ValidateClient checks only what the tunnel client needs.
 func ValidateClient(cfg *Config) error {
 	c := *cfg
-	c.Server.FTPServerAddr, c.Auth.PasswordHash = "unused", "unused"
+	c.Server.FTPServerAddr, c.Auth.PasswordHash = "unused:1", "unused"
 	// The certificate and key stay on the server.
 	c.TLS.CertFile, c.TLS.KeyFile = "unused", "unused"
 	return Validate(&c)
@@ -250,6 +311,76 @@ func Validate(cfg *Config) error {
 			return ErrMissingTLSKey
 		}
 	}
+	return validateValues(cfg)
+}
+
+// validateValues checks the form of settings that are present.
+func validateValues(cfg *Config) error {
+	for name, addr := range map[string]string{
+		"server.listen_addr":     cfg.Server.ListenAddr,
+		"server.ftp_server_addr": cfg.Server.FTPServerAddr,
+		"client.tunnel_addr":     cfg.Client.TunnelAddr,
+	} {
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return fmt.Errorf("%s must be host:port: %w", name, err)
+		}
+		if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
+			return fmt.Errorf("%s has a bad port %q", name, port)
+		}
+	}
+	if cfg.Client.LocalFTPPort > 65535 {
+		return fmt.Errorf("client.local_ftp_port must be at most 65535")
+	}
+	if cfg.Status.ListenAddr != "" {
+		if _, _, err := net.SplitHostPort(cfg.Status.ListenAddr); err != nil {
+			return fmt.Errorf("status.listen_addr must be host:port: %w", err)
+		}
+	}
+	if cfg.Status.LogInterval < 0 || cfg.Client.Heartbeat < 0 || cfg.Server.SpareConnections < 0 {
+		return fmt.Errorf("status.log_interval, heartbeat and spare_connections must be >= 0")
+	}
+	if cfg.Client.Heartbeat > time.Hour {
+		return fmt.Errorf("client.heartbeat must be at most 1h")
+	}
+	for name, list := range map[string][]string{"access.allow": cfg.Access.Allow, "access.deny": cfg.Access.Deny} {
+		if _, err := guard.ParsePrefixes(list); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	l := cfg.Limits
+	if l.ConnectionsPerMinute < 0 || l.LoginFailuresPerMinute < 0 || l.BytesPerSecond < 0 || l.BytesPerSecondPerTransfer < 0 {
+		return fmt.Errorf("limits must be >= 0")
+	}
+	if c := cfg.Client.Compression; c < 0 || c > 9 {
+		return fmt.Errorf("client.compression must be 0 to 9")
+	}
+	if cfg.Status.Dashboard && (cfg.Status.PasswordHash == "" || cfg.Status.ListenAddr == "") {
+		return fmt.Errorf("status.dashboard needs status.listen_addr and status.password_hash")
+	}
+	if cfg.Status.PasswordHash != "" {
+		if _, err := bcrypt.Cost([]byte(cfg.Status.PasswordHash)); err != nil {
+			return fmt.Errorf("status.password_hash is not a bcrypt hash: %w", err)
+		}
+		// The password would cross the network unencrypted otherwise.
+		host, _, _ := net.SplitHostPort(cfg.Status.ListenAddr)
+		if ip := net.ParseIP(host); cfg.Status.ListenAddr != "" && host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return fmt.Errorf("status.listen_addr must be a loopback address when a password is set; reach it through ssh")
+		}
+	}
+	if cfg.Server.ShutdownTimeout < 0 || cfg.Client.ShutdownTimeout < 0 {
+		return fmt.Errorf("shutdown_timeout must be >= 0")
+	}
+	if cfg.Log.Level != "" {
+		if _, err := logrus.ParseLevel(cfg.Log.Level); err != nil {
+			return fmt.Errorf("log.level: %w", err)
+		}
+	}
+	switch cfg.Log.Format {
+	case "", "text", "json":
+	default:
+		return fmt.Errorf("log.format must be text or json, not %q", cfg.Log.Format)
+	}
 	return nil
 }
 
@@ -277,6 +408,21 @@ type Overrides struct {
 	TLSEnabled           *bool
 	TLSCertFile          *string
 	TLSKeyFile           *string
+	AllowIPs             *string
+	DenyIPs              *string
+	ConnLimit            *int
+	LoginLimit           *int
+	Bandwidth            *int
+	TransferBandwidth    *int
+	Compression          *int
+	Dashboard            *bool
+	AdminHash            *string
+	AccessLog            *string
+	ShutdownTimeout      *time.Duration
+	SpareConnections     *int
+	Heartbeat            *time.Duration
+	StatusAddr           *string
+	StatsInterval        *time.Duration
 	LogLevel             *string
 	LogFilePath          *string
 	LogFormat            *string
@@ -351,6 +497,52 @@ func ApplyOverrides(cfg *Config, o Overrides) error {
 	if o.TLSKeyFile != nil {
 		cfg.TLS.KeyFile = *o.TLSKeyFile
 	}
+	if o.ShutdownTimeout != nil {
+		cfg.Server.ShutdownTimeout = *o.ShutdownTimeout
+		cfg.Client.ShutdownTimeout = *o.ShutdownTimeout
+	}
+	if o.SpareConnections != nil {
+		cfg.Server.SpareConnections = *o.SpareConnections
+	}
+	if o.Heartbeat != nil {
+		cfg.Client.Heartbeat = *o.Heartbeat
+	}
+	if o.StatusAddr != nil {
+		cfg.Status.ListenAddr = *o.StatusAddr
+	}
+	if o.StatsInterval != nil {
+		cfg.Status.LogInterval = *o.StatsInterval
+	}
+	if o.AllowIPs != nil {
+		cfg.Access.Allow = splitList(*o.AllowIPs)
+	}
+	if o.DenyIPs != nil {
+		cfg.Access.Deny = splitList(*o.DenyIPs)
+	}
+	if o.ConnLimit != nil {
+		cfg.Limits.ConnectionsPerMinute = *o.ConnLimit
+	}
+	if o.LoginLimit != nil {
+		cfg.Limits.LoginFailuresPerMinute = *o.LoginLimit
+	}
+	if o.Bandwidth != nil {
+		cfg.Limits.BytesPerSecond = int64(*o.Bandwidth)
+	}
+	if o.TransferBandwidth != nil {
+		cfg.Limits.BytesPerSecondPerTransfer = int64(*o.TransferBandwidth)
+	}
+	if o.Compression != nil {
+		cfg.Client.Compression = *o.Compression
+	}
+	if o.Dashboard != nil {
+		cfg.Status.Dashboard = *o.Dashboard
+	}
+	if o.AdminHash != nil {
+		cfg.Status.PasswordHash = *o.AdminHash
+	}
+	if o.AccessLog != nil {
+		cfg.Log.AccessFile = *o.AccessLog
+	}
 	if o.LogLevel != nil {
 		cfg.Log.Level = *o.LogLevel
 	}
@@ -361,6 +553,14 @@ func ApplyOverrides(cfg *Config, o Overrides) error {
 		cfg.Log.Format = *o.LogFormat
 	}
 	return nil
+}
+
+// splitList reads a comma-separated flag; empty gives no entries.
+func splitList(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
 }
 
 // Flag wrappers to track whether a flag was set.
@@ -383,8 +583,7 @@ type intFlag struct {
 
 func (f *intFlag) String() string { return fmt.Sprintf("%d", f.value) }
 func (f *intFlag) Set(v string) error {
-	var parsed int
-	_, err := fmt.Sscanf(v, "%d", &parsed)
+	parsed, err := strconv.Atoi(v)
 	if err != nil {
 		return err
 	}
@@ -462,6 +661,24 @@ type CLIFlags struct {
 	TLSCertFile stringFlag
 	TLSKeyFile  stringFlag
 
+	AllowIPs          stringFlag
+	DenyIPs           stringFlag
+	ConnLimit         intFlag
+	LoginLimit        intFlag
+	Bandwidth         intFlag
+	TransferBandwidth intFlag
+	Compression       intFlag
+	Dashboard         boolFlag
+	AdminHash         stringFlag
+	AccessLog         stringFlag
+
+	ShutdownTimeout durationFlag
+
+	SpareConnections intFlag
+	Heartbeat        durationFlag
+	StatusAddr       stringFlag
+	StatsInterval    durationFlag
+
 	LogLevel    stringFlag
 	LogFilePath stringFlag
 	LogFormat   stringFlag
@@ -497,6 +714,24 @@ func RegisterFlags(fs *flag.FlagSet) *CLIFlags {
 	fs.Var(&flags.TLSEnabled, "tls", "Enable TLS (true/false)")
 	fs.Var(&flags.TLSCertFile, "tls-cert", "TLS certificate file")
 	fs.Var(&flags.TLSKeyFile, "tls-key", "TLS private key file")
+
+	fs.Var(&flags.ShutdownTimeout, "shutdown-timeout", "How long to wait for transfers on exit (e.g. 10s)")
+
+	fs.Var(&flags.SpareConnections, "ftp-spares", "FTP connections to keep open in advance")
+	fs.Var(&flags.Heartbeat, "client-heartbeat", "Heartbeat on command connections (0 to disable)")
+	fs.Var(&flags.StatusAddr, "status-listen", "Address for health and statistics pages (e.g. 127.0.0.1:9090)")
+	fs.Var(&flags.StatsInterval, "stats-interval", "Log statistics this often (e.g. 1m)")
+
+	fs.Var(&flags.AllowIPs, "allow-ips", "Addresses allowed to connect, comma separated")
+	fs.Var(&flags.DenyIPs, "deny-ips", "Addresses refused, comma separated")
+	fs.Var(&flags.ConnLimit, "conn-limit", "Connections a minute from one address (0: no limit)")
+	fs.Var(&flags.LoginLimit, "login-limit", "Failed logins a minute from one address (0: no limit)")
+	fs.Var(&flags.Bandwidth, "bandwidth", "Bytes a second for all transfers together (0: no limit)")
+	fs.Var(&flags.TransferBandwidth, "transfer-bandwidth", "Bytes a second for each transfer (0: no limit)")
+	fs.Var(&flags.Compression, "compression", "Gzip level for transfers, 1-9 (0: off)")
+	fs.Var(&flags.Dashboard, "dashboard", "Serve the web dashboard")
+	fs.Var(&flags.AdminHash, "admin-password-hash", "bcrypt hash of the admin password")
+	fs.Var(&flags.AccessLog, "access-log", "Audit log file")
 
 	fs.Var(&flags.LogLevel, "log-level", "Log level (debug, info, warn, error)")
 	fs.Var(&flags.LogFilePath, "log-file", "Log file path (optional)")
@@ -575,6 +810,51 @@ func OverridesFromFlags(f *CLIFlags) Overrides {
 	if f.TLSKeyFile.set {
 		ov.TLSKeyFile = &f.TLSKeyFile.value
 	}
+	if f.ShutdownTimeout.set {
+		ov.ShutdownTimeout = &f.ShutdownTimeout.value
+	}
+	if f.SpareConnections.set {
+		ov.SpareConnections = &f.SpareConnections.value
+	}
+	if f.Heartbeat.set {
+		ov.Heartbeat = &f.Heartbeat.value
+	}
+	if f.StatusAddr.set {
+		ov.StatusAddr = &f.StatusAddr.value
+	}
+	if f.StatsInterval.set {
+		ov.StatsInterval = &f.StatsInterval.value
+	}
+	if f.AllowIPs.set {
+		ov.AllowIPs = &f.AllowIPs.value
+	}
+	if f.DenyIPs.set {
+		ov.DenyIPs = &f.DenyIPs.value
+	}
+	if f.ConnLimit.set {
+		ov.ConnLimit = &f.ConnLimit.value
+	}
+	if f.LoginLimit.set {
+		ov.LoginLimit = &f.LoginLimit.value
+	}
+	if f.Bandwidth.set {
+		ov.Bandwidth = &f.Bandwidth.value
+	}
+	if f.TransferBandwidth.set {
+		ov.TransferBandwidth = &f.TransferBandwidth.value
+	}
+	if f.Compression.set {
+		ov.Compression = &f.Compression.value
+	}
+	if f.Dashboard.set {
+		ov.Dashboard = &f.Dashboard.value
+	}
+	if f.AdminHash.set {
+		ov.AdminHash = &f.AdminHash.value
+	}
+	if f.AccessLog.set {
+		ov.AccessLog = &f.AccessLog.value
+	}
 	if f.LogLevel.set {
 		ov.LogLevel = &f.LogLevel.value
 	}
@@ -603,21 +883,20 @@ func BuildClient(filePath string, overrides Overrides) (*Config, error) {
 }
 
 func build(filePath string, overrides Overrides, validate func(*Config) error) (*Config, error) {
-	var cfg Config
+	cfg := Default()
 	if filePath != "" {
-		loaded, err := LoadFile(filePath)
+		data, err := os.ReadFile(filePath)
 		if err != nil {
 			return nil, err
 		}
-		cfg = *loaded
-	} else {
-		cfg = Default()
+		if err := decode(data, &cfg); err != nil {
+			return nil, fmt.Errorf("%s: %w", filePath, err)
+		}
 	}
 
 	if err := ApplyOverrides(&cfg, overrides); err != nil {
 		return nil, err
 	}
-	ApplyDefaults(&cfg)
 	if err := validate(&cfg); err != nil {
 		return nil, err
 	}

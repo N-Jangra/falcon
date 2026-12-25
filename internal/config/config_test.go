@@ -177,7 +177,6 @@ func TestCLIFlagOverrides(t *testing.T) {
 	if err := ApplyOverrides(&cfg, ov); err != nil {
 		t.Fatalf("apply overrides: %v", err)
 	}
-	cfg.Server.FTPServerAddr = cfg.Server.FTPServerAddr // keep set from overrides
 	ApplyDefaults(&cfg)
 	if err := Validate(&cfg); err != nil {
 		t.Fatalf("validate: %v", err)
