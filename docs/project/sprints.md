@@ -1,6 +1,17 @@
 # FTP Tunnel App - Sprint Planning
 
-I'll divide the phases into manageable sprints with clear deliverables and dependencies.
+The work, split into sprints with deliverables and dependencies.
+
+---
+
+## **Progress** (26 December 2026)
+
+| Sprints | State |
+|---------|-------|
+| 0-11 | Done |
+| 12 | Partly done |
+
+`[x]` is done; `[ ]` is not done, with a note where part of it exists.
 
 ---
 
@@ -29,6 +40,8 @@ None
 ## **Sprint 1: Core Infrastructure** (3-5 days)
 **Goal:** Configuration and logging foundation
 
+**Status:** Done. Coverage: config 93%, logger 90%.
+
 ### Tasks:
 - [x] Implement configuration management (`internal/config/`)
   - YAML parsing
@@ -54,6 +67,8 @@ Sprint 0
 
 ## **Sprint 2: Protocol & Authentication** (4-5 days)
 **Goal:** Define communication protocol and security
+
+**Status:** Done. Coverage: auth 96%, protocol 93%. Session tokens can be generated but nothing uses them.
 
 ### Tasks:
 - [x] Design and implement custom protocol (`pkg/protocol/`)
@@ -81,6 +96,8 @@ Sprint 1
 
 ## **Sprint 3: Basic Tunnel Server** (5-7 days)
 **Goal:** Minimal viable tunnel server
+
+**Status:** Done. Shutdown lets running transfers finish (`shutdown_timeout`).
 
 ### Tasks:
 - [x] Implement basic TCP server (`internal/tunnel/server.go`)
@@ -111,6 +128,8 @@ Sprint 2
 ## **Sprint 4: Basic Tunnel Client** (5-7 days)
 **Goal:** Minimal viable tunnel client
 
+**Status:** Done. Transfers also finish when the client is stopped.
+
 ### Tasks:
 - [x] Implement TCP client (`internal/tunnel/client.go`)
   - Connect to tunnel server
@@ -140,6 +159,8 @@ Sprint 3
 ## **Sprint 5: TLS Encryption** (3-4 days)
 **Goal:** Secure the tunnel with encryption
 
+**Status:** Done. The server warns when its certificate is close to expiry.
+
 ### Tasks:
 - [x] Implement TLS configuration (`internal/config/tls.go`)
   - Certificate loading
@@ -168,6 +189,8 @@ Sprint 4
 
 ## **Sprint 6: Connection Management** (4-5 days)
 **Goal:** Robust connection handling
+
+**Status:** Done. Pooling keeps spare connections ready; used ones are never reused, as they are logged in. Heartbeat runs on command connections.
 
 ### Tasks:
 - [x] Implement connection pooling
@@ -199,18 +222,20 @@ Sprint 5
 ## **Sprint 7: Concurrent Connections** (4-5 days)
 **Goal:** Handle multiple simultaneous FTP sessions
 
+**Status:** Done. 60 transferring sessions in tests, 130 between two machines; no leak found.
+
 ### Tasks:
-- [ ] Refactor for goroutine-per-connection model
-- [ ] Implement connection tracking
+- [x] Refactor for goroutine-per-connection model
+- [x] Implement connection tracking
   - Active connection map
   - Connection ID assignment
   - Thread-safe operations
-- [ ] Add connection lifecycle management
+- [x] Add connection lifecycle management
   - Proper cleanup
   - Resource deallocation
-- [ ] Implement concurrent session tests
-- [ ] Load testing (50+ concurrent connections)
-- [ ] Memory leak detection and fixes
+- [x] Implement concurrent session tests
+- [x] Load testing (50+ concurrent connections)
+- [x] Memory leak detection and fixes
 
 ### Deliverables:
 - Multi-session support
@@ -226,20 +251,22 @@ Sprint 6
 ## **Sprint 8: Monitoring & Statistics** (3-4 days)
 **Goal:** Add observability features
 
+**Status:** Done. `/healthz`, `/readyz` and `/stats`; see [the dashboard guide](../guides/dashboard.md).
+
 ### Tasks:
-- [ ] Implement bandwidth monitoring
+- [x] Implement bandwidth monitoring
   - Transfer rate tracking
   - Per-connection statistics
   - Aggregate metrics
-- [ ] Add connection metrics
+- [x] Add connection metrics
   - Active connections counter
   - Connection duration
   - Success/failure rates
-- [ ] Create statistics collector
+- [x] Create statistics collector
   - In-memory stats storage
   - Periodic aggregation
-- [ ] Enhance logging with metrics
-- [ ] Add health check endpoints
+- [x] Enhance logging with metrics
+- [x] Add health check endpoints
 
 ### Deliverables:
 - Bandwidth monitoring system
@@ -255,21 +282,23 @@ Sprint 7
 ## **Sprint 9: Web Dashboard** (5-6 days)
 **Goal:** Visual monitoring interface
 
+**Status:** Done. Password-protected page at `/`, off by default, loopback only; updates by polling (no WebSocket). Screenshot in [images/dashboard.png](../images/dashboard.png).
+
 ### Tasks:
-- [ ] Design dashboard UI (HTML/CSS/JS)
+- [x] Design dashboard UI (HTML/CSS/JS)
   - Connection list view
   - Real-time statistics
   - System status
-- [ ] Implement HTTP server for dashboard
+- [x] Implement HTTP server for dashboard
   - REST API for metrics
   - WebSocket for real-time updates (optional)
   - Static file serving
-- [ ] Create dashboard endpoints
+- [x] Create dashboard endpoints
   - `/status` - System health
   - `/connections` - Active connections
   - `/stats` - Statistics
-- [ ] Add dashboard authentication
-- [ ] Make dashboard optional (config flag)
+- [x] Add dashboard authentication
+- [x] Make dashboard optional (config flag)
 
 ### Deliverables:
 - Web-based monitoring dashboard
@@ -285,20 +314,22 @@ Sprint 8
 ## **Sprint 10: Advanced Features** (5-7 days)
 **Goal:** Polish and advanced functionality
 
+**Status:** Done. See the [guides](../guides/).
+
 ### Tasks:
-- [ ] Implement IP whitelist/blacklist
+- [x] Implement IP whitelist/blacklist
   - IP filtering logic
   - Dynamic rule updates
-- [ ] Add compression support (optional)
+- [x] Add compression support (optional)
   - Gzip compression
   - Configurable compression levels
-- [ ] Implement rate limiting
+- [x] Implement rate limiting
   - Connection rate limits
   - Bandwidth throttling
-- [ ] Add access logging
+- [x] Add access logging
   - Connection audit logs
   - Transfer logs
-- [ ] Create admin CLI commands
+- [x] Create admin CLI commands
   - List connections
   - Kill connection
   - Reload config
@@ -317,23 +348,25 @@ Sprint 9
 ## **Sprint 11: Testing & Hardening** (5-6 days)
 **Goal:** Comprehensive testing and bug fixes
 
+**Status:** Done. Coverage 90-100% by package (94% overall). Reports: [security](../reports/security.md), [performance](../reports/performance.md). The security review was not done by an outside party.
+
 ### Tasks:
-- [ ] Write comprehensive unit tests
+- [x] Write comprehensive unit tests
   - Target >90% code coverage
   - Edge case testing
-- [ ] Integration testing
+- [x] Integration testing
   - Full end-to-end scenarios
   - Failure scenario testing
-- [ ] Security testing
+- [x] Security testing
   - Penetration testing basics
   - Authentication bypass attempts
   - TLS configuration validation
-- [ ] Performance testing
+- [x] Performance testing
   - Stress testing
   - Memory profiling
   - CPU profiling
-- [ ] Fix identified bugs
-- [ ] Code review and refactoring
+- [x] Fix identified bugs
+- [x] Code review and refactoring
 
 ### Deliverables:
 - Test coverage report (>90%)
@@ -350,15 +383,15 @@ Sprint 10
 **Goal:** Production-ready release
 
 ### Tasks:
-- [ ] Write comprehensive README
+- [x] Write comprehensive README
   - Installation guide
   - Configuration guide
   - Troubleshooting section
-- [ ] Create user documentation
+- [x] Create user documentation — see [the index](../README.md)
   - Quick start guide
   - Architecture overview
   - API documentation
-- [ ] Write deployment guides
+- [ ] Write deployment guides — partial: Linux service example (untried); no Docker or Windows
   - Linux service setup
   - Docker deployment
   - Windows service setup
@@ -430,5 +463,3 @@ Sprint 11
 | 5 | TLS certificate issues | Test with self-signed certs first |
 | 7 | Concurrency bugs | Extensive race condition testing |
 | 11 | Performance bottlenecks | Profile early and often |
-
-Would you like me to create detailed task breakdowns for any specific sprint, or create a GitHub project board template?
